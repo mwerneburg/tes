@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Terrain Evolution Simulator</title>
+<style>
+* {margin:0;padding:0;box-sizing:border-box;}
+body {
+    background:#022d36;color:#e0e0e0;
+    font-family:'Segoe UI',Tahoma,sans-serif;
+    overflow:hidden;
+    }
+#container {display:flex;height:100vh;}
+#sidebar {
+    width:280px;min-width:280px;padding:16px;
+    background:#16213e;border-right:1px solid #0f3460;
+    overflow-y:auto;display:flex;flex-direction:column;gap:12px;
+    transition:transform 0.25s ease;z-index:100;
+    }
+#viewport {flex:1;position:relative;}
+canvas {display:block;}
+
+/* Mobile hamburger */
+#hamburger {
+    display:none;position:fixed;top:10px;left:10px;z-index:200;
+    width:40px;height:40px;border-radius:6px;
+    background:rgba(22,33,62,0.92);border:1px solid #533483;
+    color:#e0e0e0;font-size:20px;cursor:pointer;
+    align-items:center;justify-content:center;padding:0;
+    }
+#overlay {
+    display:none;position:fixed;inset:0;
+    background:rgba(0,0,0,0.5);z-index:99;
+    }
+#overlay.on {display:block;}
+
+h1 {
+    border-top:double 3px white;border-bottom:double 3px white;
+    font-size:16px;color:white;margin-bottom:4px;
+    }
+h2 {font-size:13px;color:white;padding:4px 0;margin-bottom:6px;}
+.ctrl {display:flex;flex-direction:column;gap:4px;}
+.ctrl label {font-size:12px;color:#a0a0c0;}
+.ctrl select,.ctrl input[type=number] {
+    background:#0f3460;color:#e0e0e0;border:1px solid #533483;
+    padding:4px 8px;border-radius:3px;font-size:13px;
+    }
+.ctrl input[type=range] {width:100%;accent-color:#e94560;}
+button {
+    background:white;color:black;border:none;padding:8px 12px;
+    border-radius:4px;cursor:pointer;font-size:13px;font-weight:600;
+    }
+button:hover {background:#c73652;color:white;}
+button:disabled {background:#555;cursor:not-allowed;color:#888;}
+.btn-sm {padding:5px 9px;font-size:13px;}
+.btn-group {display:flex;gap:6px;flex-wrap:wrap;}
+#stats {
+    background:#0f3460;padding:8px;border-radius:4px;
+    font-size:12px;line-height:1.8;font-family:monospace;
+    }
+#stats span {color:#e94560;}
+.check-row {display:flex;align-items:center;gap:6px;font-size:12px;margin-bottom:3px;}
+.check-row input {accent-color:#e94560;}
+#loading {
+    position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+    font-size:18px;color:#e94560;
+    }
+.slider-val {font-size:11px;color:#e94560;min-width:40px;text-align:right;}
+.seed-row {display:flex;gap:6px;align-items:center;}
+.seed-row input {
+    flex:1;background:#0f3460;color:#e0e0e0;border:1px solid #533483;
+    padding:4px 8px;border-radius:3px;font-size:13px;
+    }
+.warn {font-size:10px;color:#e9a820;margin-top:3px;display:none;}
+.warn.on {display:block;}
+
+@media (max-width:700px) {
+    #hamburger {display:flex;}
+    #sidebar {
+        position:fixed;top:0;left:0;height:100%;
+        transform:translateX(-100%);
+        }
+    #sidebar.open {transform:translateX(0);}
+    }
+</style>
+</head>
+<body>
+<div id="overlay" onclick="closeSidebar()"></div>
+<button id="hamburger" onclick="toggleSidebar()">&#9776;</button>
+<div id="container">
+<div id="sidebar">
+
+    <div>
+        <h1>terrain evolution simulator</h1>
+        <div style="font-size:11px;color:#777;">&copy; 1993 m. werneburg</div>
+        <div style="font-size:11px;color:#777;">v1.21B web port 2026</div>
+    </div>
+
+    <div>
+        <h2>TERRAIN</h2>
+        <div class="ctrl">
+            <label>Grid Size</label>
+            <select id="gridSize">
+                <option value="63">63 &times; 63</option>
+                <option value="127" selected>127 &times; 127</option>
+                <option value="255">255 &times; 255</option>
+            </select>
+            <div class="warn" id="warnLarge">&#9888; 255&times;255 may be slow on mobile</div>
+        </div>
+        <div class="ctrl" style="margin-top:8px;">
+            <label>Tilt (mm): <span class="slider-val" id="tiltVal">240</span></label>
+            <input type="range" id="tilt" min="0" max="2000" value="240" step="10">
+        </div>
+        <div class="ctrl" style="margin-top:8px;">
+            <label>Sea Level (mm): <span class="slider-val" id="seaVal">2500</span></label>
+            <input type="range" id="seaLevel" min="0" max="5000" value="2500" step="100">
+        </div>
+        <div class="ctrl" style="margin-top:8px;">
+            <label>Seed</label>
+            <div class="seed-row">
+                <input type="number" id="seed" value="5" placeholder="5">
+                <button class="btn-sm" onclick="randomSeed()" title="Random seed">&#x1F3B2;</button>
+            </div>
+        </div>
+        <button style="margin-top:8px;width:100%;" id="btnGenerate" disabled>Generate Terrain</button>
+    </div>
+
+    <div>
+        <h2>EROSION</h2>
+        <div class="btn-group">
+            <button id="btnPlay" disabled>Play</button>
+            <button id="btnStep" disabled>Step</button>
+            <button onclick="resetCamera()" title="Reset camera to default view">&#x2315; View</button>
+        </div>
+        <div class="ctrl" style="margin-top:8px;">
+            <label>Speed (steps/frame): <span class="slider-val" id="speedVal">1</span></label>
+            <input type="range" id="speed" min="1" max="20" value="1">
+        </div>
+    </div>
+
+    <div>
+        <h2>DISPLAY</h2>
+        <div class="ctrl">
+            <label>Colour Scheme</label>
+            <select id="colorScheme">
+                <option value="satellite">Satellite</option>
+                <option value="topo">Topographic</option>
+                <option value="gray">Grayscale</option>
+                <option value="thermal">Thermal</option>
+            </select>
+        </div>
+        <div style="margin-top:8px;">
+            <div class="check-row"><input type="checkbox" id="showRivers" checked><label for="showRivers">Rivers</label></div>
+            <div class="check-row"><input type="checkbox" id="showLakes" checked><label for="showLakes">Lakes</label></div>
+            <div class="check-row"><input type="checkbox" id="showSeaPlane" checked><label for="showSeaPlane">Sea Level Plane</label></div>
+            <div class="check-row"><input type="checkbox" id="showWireframe"><label for="showWireframe">Wireframe</label></div>
+            <div class="check-row"><input type="checkbox" id="showFog" checked><label for="showFog">Atmospheric Fog</label></div>
+        </div>
+        <div class="ctrl" style="margin-top:8px;">
+            <label>Vertical Exaggeration: <span class="slider-val" id="vexVal">3.0</span></label>
+            <input type="range" id="vex" min="0.5" max="10" value="3" step="0.5">
+        </div>
+        <button style="margin-top:8px;width:100%;" onclick="takeScreenshot()">&#x1F4F7; Screenshot</button>
+    </div>
+
+    <div>
+        <h2>STATISTICS</h2>
+        <div id="stats">
+            <div>Year:    <span id="statYear">0</span></div>
+            <div>High:    <span id="statHigh">—</span> mm</div>
+            <div>Low:     <span id="statLow">—</span> mm</div>
+            <div>Land:    <span id="statLand">—</span>%</div>
+            <div>Rivers:  <span id="statRivers">—</span> cells</div>
+            <div>Erosion: <span id="statRate">—</span> mm/yr</div>
+        </div>
+    </div>
+
+    <div style="text-align:center;">[ <a href="/" style="color:#c0ffee;text-decoration:none;">e t h e r l a b s . n e t</a> ]</div>
+    <div>
+        <h2>INSTRUCTIONS</h2>
+        <ol style="margin-left:1rem;font-size:12px;line-height:1.8;">
+            <li>Click "Generate Terrain"</li>
+            <li>Click "Play"</li>
+            <li>Drag to orbit &bull; scroll to zoom</li>
+        </ol>
+    </div>
+
+</div><!-- #sidebar -->
+<div id="viewport">
+    <div id="loading">Loading WASM module...</div>
+</div>
+</div><!-- #container -->
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+<script>
+// ---- WASM Module setup ----
+var Module = {
+    locateFile: function(path) {
+        var base = document.currentScript
+            ? document.currentScript.src
+            : window.location.href;
+        return base.substring(0, base.lastIndexOf('/') + 1) + path;
+    },
+    onRuntimeInitialized: function() {
+        wasmReady = true;
+        document.getElementById('loading').style.display = 'none';
+        document.getElementById('btnGenerate').disabled = false;
+        initThree();
+    }
+};
+</script>
+<script src="/terrain/tes_wasm.js"></script>
+
+<script>
+/* ---- Global state ---- */
+var wasmReady = false;
+var state = 0;
+var playing = false;
+var mesh = null, seaPlane = null;
+var scene, camera, renderer, controls;
+var gridSize = 127;
+
+/* ---- Stats tracking ---- */
+var statLandPct = 0, statRiverCells = 0;
+var prevStatHigh = null, prevStatYear = 0, statErosionRate = null;
+
+/* ---- Frame timing for adaptive throttle ---- */
+var lastFrameMs = 0;
+
+/* ================================================================
+   Mobile sidebar
+   ================================================================ */
+function toggleSidebar() {
+    var sb = document.getElementById('sidebar');
+    var ov = document.getElementById('overlay');
+    var open = sb.classList.toggle('open');
+    ov.classList.toggle('on', open);
+}
+function closeSidebar() {
+    document.getElementById('sidebar').classList.remove('open');
+    document.getElementById('overlay').classList.remove('on');
+}
+
+/* ================================================================
+   Utility controls
+   ================================================================ */
+function randomSeed() {
+    document.getElementById('seed').value = Math.floor(Math.random() * 99999) + 1;
+}
+
+function resetCamera() {
+    if (!camera || !controls) return;
+    var gs = gridSize;
+    camera.position.set(gs * 3, gs * 4, gs * 3);
+    controls.target.set(0, 0, 0);
+    controls.update();
+}
+
+function takeScreenshot() {
+    if (!renderer) return;
+    var url = renderer.domElement.toDataURL('image/png');
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'terrain-year' + (document.getElementById('statYear').textContent || '0') + '.png';
+    a.click();
+}
+
+/* ================================================================
+   Three.js setup
+   ================================================================ */
+function initThree() {
+    var vp = document.getElementById('viewport');
+    var w = vp.clientWidth, h = vp.clientHeight;
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1a1a2e);
+
+    camera = new THREE.PerspectiveCamera(50, w / h, 1, 200000);
+    camera.position.set(800, 1200, 800);
+
+    // preserveDrawingBuffer required for toDataURL() screenshot
+    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    renderer.setSize(w, h);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    vp.appendChild(renderer.domElement);
+
+    controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.1;
+    controls.target.set(0, 0, 0);
+
+    scene.add(new THREE.AmbientLight(0x404060, 0.6));
+    var dir = new THREE.DirectionalLight(0xffffff, 0.8);
+    dir.position.set(500, 1000, 300);
+    scene.add(dir);
+
+    applyFog();
+
+    window.addEventListener('resize', function() {
+        var w2 = vp.clientWidth, h2 = vp.clientHeight;
+        camera.aspect = w2 / h2;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w2, h2);
+    });
+
+    animate();
+}
+
+function applyFog() {
+    if (!scene) return;
+    var gs = gridSize || 127;
+    scene.fog = document.getElementById('showFog').checked
+        ? new THREE.Fog(0x1a1a2e, gs * 4, gs * 14)
+        : null;
+}
+
+/* ================================================================
+   Animation loop (with adaptive throttle)
+   ================================================================ */
+function animate() {
+    requestAnimationFrame(animate);
+
+    var now = performance.now();
+    var frameMs = now - lastFrameMs;
+    lastFrameMs = now;
+
+    if (playing && state) {
+        var steps = parseInt(document.getElementById('speed').value) || 1;
+        // If last frame was sluggish (>50 ms = <20 fps), cap at 1 step
+        if (frameMs > 50) steps = 1;
+        for (var i = 0; i < steps; i++) {
+            Module.ccall('tes_erode_step', null, ['number'], [state]);
+        }
+        updateMesh();
+        updateStats();
+    }
+
+    if (controls) controls.update();
+    if (renderer) renderer.render(scene, camera);
+}
+
+/* ================================================================
+   Colour schemes
+   ================================================================ */
+function elevColor(val, high, low, riverA, lakeV, showRivers, showLakes, scheme) {
+    // Lakes and rivers take priority
+    if (showLakes && lakeV > 0)          return [0.10, 0.20, 0.70];
+    if (showRivers && riverA > 10 && val > 0) return [0.15, 0.30, 0.85];
+
+    // Ocean
+    if (val <= 0) {
+        if (scheme === 'gray')    return [0.08, 0.08, 0.12];
+        if (scheme === 'thermal') return [0.02, 0.02, 0.25];
+        if (scheme === 'topo')    return [0.04, 0.09, 0.35];
+        return [0.05, 0.12, 0.40]; // satellite
+    }
+
+    var range = high - low; if (range <= 0) range = 1;
+    var t = Math.max(0, Math.min(1, (val - low) / range));
+    var r, g, b, u;
+
+    if (scheme === 'gray') {
+        r = g = b = 0.15 + t * 0.75;
+
+    } else if (scheme === 'thermal') {
+        // black → blue → cyan → green → yellow → red
+        if      (t < 0.25) { u = t / 0.25;        r = 0;   g = 0;       b = u;         }
+        else if (t < 0.50) { u = (t-0.25)/0.25;   r = 0;   g = u;       b = 1-u*0.5;   }
+        else if (t < 0.75) { u = (t-0.50)/0.25;   r = u;   g = 1;       b = 0.5-u*0.5; }
+        else               { u = (t-0.75)/0.25;   r = 1;   g = 1-u;     b = 0;         }
+
+    } else if (scheme === 'topo') {
+        // deep green → mid green → yellow-green → tan → grey → white
+        if      (t < 0.20) { u = t/0.20;          r=0.08+u*0.04; g=0.28+u*0.15; b=0.05; }
+        else if (t < 0.45) { u = (t-0.20)/0.25;   r=0.12+u*0.25; g=0.43+u*0.05; b=0.05; }
+        else if (t < 0.65) { u = (t-0.45)/0.20;   r=0.37+u*0.33; g=0.48-u*0.05; b=0.05+u*0.08; }
+        else if (t < 0.85) { u = (t-0.65)/0.20;   r=0.70+u*0.18; g=0.60+u*0.08; b=0.13+u*0.28; }
+        else               { u = (t-0.85)/0.15;   r=0.88+u*0.10; g=0.88+u*0.10; b=0.75+u*0.23; }
+
+    } else { // satellite (default)
+        if      (t < 0.30) { u = t/0.30;          r=0.25+u*0.05; g=0.18+u*0.25; b=0.08+u*0.02; }
+        else if (t < 0.70) { u = (t-0.30)/0.40;   r=0.30+u*0.15; g=0.43+u*0.12; b=0.10+u*0.05; }
+        else               { u = (t-0.70)/0.30;   r=0.45+u*0.35; g=0.55+u*0.25; b=0.15+u*0.20; }
+    }
+    return [r, g, b];
+}
+
+/* ================================================================
+   Mesh build & update
+   ================================================================ */
+function rebuildSeaPlane() {
+    if (seaPlane) {
+        scene.remove(seaPlane);
+        seaPlane.geometry.dispose();
+        seaPlane.material.dispose();
+        seaPlane = null;
+    }
+    if (!document.getElementById('showSeaPlane').checked || !state) return;
+
+    var gs = gridSize;
+    var geo = new THREE.PlaneGeometry(gs * 4.6, gs * 4.6);
+    geo.rotateX(-Math.PI / 2);
+    var mat = new THREE.MeshBasicMaterial({
+        color: 0x1a4488,
+        transparent: true,
+        opacity: 0.38,
+        side: THREE.DoubleSide,
+        depthWrite: false   // let ocean floor show through
+    });
+    seaPlane = new THREE.Mesh(geo, mat);
+    seaPlane.position.y = 0;  // val=0 → sea level, independent of vex
+    seaPlane.renderOrder = 1;
+    scene.add(seaPlane);
+}
+
+function buildMesh() {
+    if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); mesh = null; }
+
+    var gs = gridSize;
+    var geo = new THREE.PlaneGeometry(gs * 4, gs * 4, gs - 1, gs - 1);
+    geo.rotateX(-Math.PI / 2);
+
+    var colors = new Float32Array(geo.attributes.position.count * 3);
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    var mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    mesh = new THREE.Mesh(geo, mat);
+    scene.add(mesh);
+
+    rebuildSeaPlane();
+    applyFog();
+
+    controls.target.set(0, 0, 0);
+    camera.position.set(gs * 3, gs * 4, gs * 3);
+    controls.update();
+
+    updateMesh();
+}
+
+function updateMesh() {
+    if (!mesh || !state) return;
+
+    var gs         = gridSize;
+    var vex        = parseFloat(document.getElementById('vex').value) || 1.0;
+    var showRivers = document.getElementById('showRivers').checked;
+    var showLakes  = document.getElementById('showLakes').checked;
+    var scheme     = document.getElementById('colorScheme').value;
+
+    var terrainPtr = Module.ccall('tes_get_terrain', 'number', ['number'], [state]);
+    var riverPtr   = Module.ccall('tes_get_river_a', 'number', ['number'], [state]);
+    var lakesPtr   = Module.ccall('tes_get_lakes',   'number', ['number'], [state]);
+    var high       = Module.ccall('tes_get_high',    'number', ['number'], [state]);
+    var low        = Module.ccall('tes_get_low',     'number', ['number'], [state]);
+
+    if (!terrainPtr || !riverPtr || !lakesPtr) {
+        console.error('TES: null pointer from WASM', {terrainPtr, riverPtr, lakesPtr});
+        return;
+    }
+
+    var buf    = Module.wasmMemory.buffer;
+    var heap32 = new Int32Array(buf);
+    var heapu16= new Uint16Array(buf);
+    var tOff   = terrainPtr >> 2;
+    var rOff   = riverPtr   >> 1;
+    var lOff   = lakesPtr   >> 2;
+
+    var pos = mesh.geometry.attributes.position.array;
+    var col = mesh.geometry.attributes.color.array;
+
+    var landCount = 0, riverCount = 0;
+    for (var row = 0; row < gs; row++) {
+        for (var c = 0; c < gs; c++) {
+            var vi    = row * gs + c;
+            var val   = heap32[tOff + vi];
+            var riverA= heapu16[rOff + vi];
+            var lakeV = heap32[lOff + vi];
+
+            pos[vi * 3 + 1] = val * vex / 1000.0;
+
+            if (val > 0)              landCount++;
+            if (riverA > 10 && val > 0) riverCount++;
+
+            var rgb = elevColor(val, high, low, riverA, lakeV, showRivers, showLakes, scheme);
+            col[vi * 3    ] = rgb[0];
+            col[vi * 3 + 1] = rgb[1];
+            col[vi * 3 + 2] = rgb[2];
+        }
+    }
+
+    statLandPct    = (landCount / (gs * gs) * 100).toFixed(1);
+    statRiverCells = riverCount;
+
+    mesh.geometry.attributes.position.needsUpdate = true;
+    mesh.geometry.attributes.color.needsUpdate    = true;
+    mesh.geometry.computeVertexNormals();
+
+    mesh.material.wireframe = document.getElementById('showWireframe').checked;
+}
+
+function updateStats() {
+    if (!state) return;
+    var year = Module.ccall('tes_get_erosion_count', 'number', ['number'], [state]);
+    var high = Module.ccall('tes_get_high',          'number', ['number'], [state]);
+    var low  = Module.ccall('tes_get_low',           'number', ['number'], [state]);
+
+    if (prevStatHigh !== null && year > prevStatYear) {
+        statErosionRate = ((prevStatHigh - high) / (year - prevStatYear)).toFixed(2);
+        prevStatYear = year;
+    }
+    prevStatHigh = high;
+
+    document.getElementById('statYear').textContent   = year;
+    document.getElementById('statHigh').textContent   = high;
+    document.getElementById('statLow').textContent    = low;
+    document.getElementById('statLand').textContent   = statLandPct;
+    document.getElementById('statRivers').textContent = statRiverCells;
+    document.getElementById('statRate').textContent   = statErosionRate !== null ? statErosionRate : '—';
+}
+
+/* ================================================================
+   UI event listeners
+   ================================================================ */
+document.getElementById('tilt').addEventListener('input', function() {
+    document.getElementById('tiltVal').textContent = this.value;
+});
+document.getElementById('speed').addEventListener('input', function() {
+    document.getElementById('speedVal').textContent = this.value;
+});
+document.getElementById('seaLevel').addEventListener('input', function() {
+    document.getElementById('seaVal').textContent = this.value;
+    if (state) updateMesh();  // Bug fix: re-colour on sea level change
+});
+document.getElementById('vex').addEventListener('input', function() {
+    document.getElementById('vexVal').textContent = parseFloat(this.value).toFixed(1);
+    if (state) updateMesh();
+});
+document.getElementById('gridSize').addEventListener('change', function() {
+    document.getElementById('warnLarge').classList.toggle('on', this.value === '255');
+});
+document.getElementById('showRivers').addEventListener('change',   function() { if (state) updateMesh(); });
+document.getElementById('showLakes').addEventListener('change',    function() { if (state) updateMesh(); });
+document.getElementById('colorScheme').addEventListener('change',  function() { if (state) updateMesh(); });
+document.getElementById('showWireframe').addEventListener('change',function() { if (state) updateMesh(); });
+document.getElementById('showFog').addEventListener('change',      function() { applyFog(); });
+document.getElementById('showSeaPlane').addEventListener('change', function() { rebuildSeaPlane(); });
+
+document.getElementById('btnGenerate').addEventListener('click', function() {
+    if (state) { Module.ccall('tes_destroy', null, ['number'], [state]); state = 0; }
+    playing = false;
+    document.getElementById('btnPlay').textContent = 'Play';
+
+    gridSize = parseInt(document.getElementById('gridSize').value);
+    var tiltVal  = parseInt(document.getElementById('tilt').value);
+    var tiltFlag = tiltVal > 0 ? 1 : 0;
+    var seedInput = document.getElementById('seed').value;
+    var seed = seedInput ? parseInt(seedInput) : (Date.now() & 0xFFFFFFFF);
+    var seaLevel = parseInt(document.getElementById('seaLevel').value) || 2500;
+
+    // Reset stats
+    prevStatHigh = null; prevStatYear = 0; statErosionRate = null;
+    statLandPct = 0; statRiverCells = 0;
+
+    state = Module.ccall('tes_create', 'number',
+        ['number','number','number','number','number','number'],
+        [gridSize, tiltFlag, tiltVal, seed, 75, seaLevel]);
+
+    if (!state) { alert('Failed to create simulation state'); return; }
+    Module.ccall('tes_generate', null, ['number'], [state]);
+
+    document.getElementById('btnPlay').disabled = false;
+    document.getElementById('btnStep').disabled = false;
+
+    buildMesh();
+    updateStats();
+});
+
+document.getElementById('btnPlay').addEventListener('click', function() {
+    playing = !playing;
+    this.textContent = playing ? 'Pause' : 'Play';
+});
+
+document.getElementById('btnStep').addEventListener('click', function() {
+    if (!state) return;
+    playing = false;
+    document.getElementById('btnPlay').textContent = 'Play';
+    Module.ccall('tes_erode_step', null, ['number'], [state]);
+    updateMesh();
+    updateStats();
+});
+</script>
+</body>
+</html>
