@@ -212,7 +212,7 @@ var Module = {
     }
 };
 </script>
-<script src="/terrain/tes_wasm.js"></script>
+<script src="tes_wasm.js"></script>
 
 <script>
 /* ---- Global state ---- */
@@ -496,6 +496,7 @@ function updateMesh() {
     mesh.geometry.attributes.position.needsUpdate = true;
     mesh.geometry.attributes.color.needsUpdate    = true;
     mesh.geometry.computeVertexNormals();
+    mesh.geometry.computeBoundingSphere();
 
     mesh.material.wireframe = document.getElementById('showWireframe').checked;
 }
